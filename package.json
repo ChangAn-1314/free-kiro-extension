@@ -1,0 +1,82 @@
+{
+  "name": "kiro-switcher",
+  "displayName": "Kiro Switcher",
+  "description": "Kiro IDE 一键换号工具 - 多账号管理与快速切换",
+  "version": "1.0.0",
+  "publisher": "FreeQoder",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/FreeQoder/kiro-switcher"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "icon": "resources/icon.png",
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "kiro-switcher.openPanel",
+        "title": "Kiro Switcher: 打开面板"
+      },
+      {
+        "command": "kiro-switcher.switchNext",
+        "title": "Kiro Switcher: 切换下一个账号"
+      },
+      {
+        "command": "kiro-switcher.importFromSession",
+        "title": "Kiro Switcher: 从当前会话导入账号"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "kiro-switcher-container",
+          "title": "Kiro Switcher",
+          "icon": "resources/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "kiro-switcher-container": [
+        {
+          "type": "webview",
+          "id": "kiro-switcher.panel",
+          "name": "账号管理",
+          "icon": "resources/icon.svg"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run webpack",
+    "compile": "tsc -p ./",
+    "webpack": "webpack --mode production",
+    "webpack:dev": "webpack --mode development",
+    "watch": "tsc -watch -p ./",
+    "package": "vsce package --no-dependencies",
+    "lint": "eslint src --ext ts",
+    "test": "jest",
+    "test:watch": "jest --watch",
+    "test:coverage": "jest --coverage"
+  },
+  "devDependencies": {
+    "@types/node": "^20.10.0",
+    "@types/vscode": "^1.85.0",
+    "@vscode/vsce": "^3.2.1",
+    "terser-webpack-plugin": "^5.3.16",
+    "ts-loader": "^9.5.4",
+    "typescript": "^5.3.0",
+    "webpack": "^5.104.1",
+    "webpack-cli": "^6.0.1"
+  },
+  "dependencies": {
+    "cbor-x": "^1.6.0"
+  }
+}
