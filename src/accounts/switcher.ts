@@ -23,19 +23,45 @@ function ensureCacheDir(): void {
 }
 
 /**
- * 切换到指定账号 - 写入凭证到 AWS SSO cache
+ * 验证账号凭证完整性 (与 Kiro-auto-register 一致)
  */
-export function switchToAccount(account: KiroAccount): { success: boolean; error?: string } {
+export function validateCredentials(account: KiroAccount): { valid: boolean; error?: string } {
+    if (!account.refreshToken) {
+        return { valid: false, error: '账号凭证不完整（缺少 refreshToken），无法切换' };
+    }
+    if (account.authMethod !== 'social' && (!account.clientId || !account.clientSecret)) {
+        return { valid: false, error: '账号凭证不完整（缺少 clientId 或 clientSecret），无法切换' };
+    }
+    return { valid: true };
+}
+
+/**
+ * 切换到指定账号 - 写入凭证到 AWS SSO cache
+ * 支持传入刷新后的 accessToken/refreshToken 覆盖账号中的值
+ */
+export function switchToAccount(
+    account: KiroAccount,
+    overrides?: { accessToken?: string; refreshToken?: string }
+): { success: boolean; error?: string } {
+    // 1. 凭证验证 (与 Kiro-auto-register AccountCard.handleSwitch 一致)
+    const validation = validateCredentials(account);
+    if (!validation.valid) {
+        return { success: false, error: validation.error };
+    }
+
+    const accessToken = overrides?.accessToken || account.accessToken;
+    const refreshToken = overrides?.refreshToken || account.refreshToken;
+
     try {
         ensureCacheDir();
         const cacheDir = getSSOCacheDir();
         const clientIdHash = computeClientIdHash();
 
-        // 1. 写入 kiro-auth-token.json
+        // 2. 写入 kiro-auth-token.json
         const tokenPath = path.join(cacheDir, TOKEN_FILE_NAME);
         const tokenData: KiroTokenFile = {
-            accessToken: account.accessToken,
-            refreshToken: account.refreshToken,
+            accessToken,
+            refreshToken,
             expiresAt: new Date(Date.now() + 3600 * 1000).toISOString(),
             clientIdHash,
             authMethod: account.authMethod,
@@ -45,7 +71,7 @@ export function switchToAccount(account: KiroAccount): { success: boolean; error
         fs.writeFileSync(tokenPath, JSON.stringify(tokenData, null, 2));
         console.log(`${LOG_PREFIX} Token saved to: ${tokenPath}`);
 
-        // 2. 仅 IdC 登录需要写入客户端注册文件
+        // 3. 仅 IdC 登录需要写入客户端注册文件
         if (account.authMethod !== 'social' && account.clientId && account.clientSecret) {
             const clientRegPath = path.join(cacheDir, `${clientIdHash}.json`);
             // expiresAt 格式不带 Z 后缀 (与 Kiro 客户端一致)

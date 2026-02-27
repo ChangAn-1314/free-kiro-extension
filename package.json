@@ -1,6 +1,6 @@
 {
-  "name": "kiro-switcher",
-  "displayName": "Kiro Switcher",
+  "name": "FreeKiro",
+  "displayName": "FreeKiro",
   "description": "Kiro IDE 一键换号工具 - 多账号管理与快速切换",
   "version": "1.0.0",
   "publisher": "FreeQoder",
@@ -52,6 +52,21 @@
           "icon": "resources/icon.svg"
         }
       ]
+    },
+    "configuration": {
+      "title": "Kiro Switcher",
+      "properties": {
+        "kiro-switcher.activationApiUrl": {
+          "type": "string",
+          "default": "https://api.keyss.top",
+          "description": "激活与授权验证接口的基础地址（例如 https://api.example.com）"
+        },
+        "kiro-switcher.testMode": {
+          "type": "boolean",
+          "default": true,
+          "description": "测试模式（无需激活即可使用）"
+        }
+      }
     }
   },
   "scripts": {
@@ -67,10 +82,13 @@
     "test:coverage": "jest --coverage"
   },
   "devDependencies": {
+    "@types/jest": "^30.0.0",
     "@types/node": "^20.10.0",
     "@types/vscode": "^1.85.0",
     "@vscode/vsce": "^3.2.1",
+    "jest": "^30.2.0",
     "terser-webpack-plugin": "^5.3.16",
+    "ts-jest": "^29.4.6",
     "ts-loader": "^9.5.4",
     "typescript": "^5.3.0",
     "webpack": "^5.104.1",
