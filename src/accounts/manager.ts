@@ -1,10 +1,13 @@
 import * as vscode from 'vscode';
+import * as https from 'https';
+import * as http from 'http';
 import { KiroAccount, EncryptedAccountStore, AuthMethod, Provider } from './types';
 import { STORAGE_KEY, LOG_PREFIX } from '../config/constants';
 import { encrypt, decrypt, generateUUID } from '../utils/crypto';
-import { switchToAccount, readCurrentSession } from './switcher';
+import { switchToAccount, readCurrentSession, validateCredentials } from './switcher';
 import { verifyAccount } from './verifier';
 import { refreshTokenByMethod } from './token-refresh';
+import { getDeviceId } from '../activation/device';
 
 export class AccountManager {
     private context: vscode.ExtensionContext;
@@ -146,13 +149,60 @@ export class AccountManager {
 
     // ==================== 切换 ====================
 
+    /**
+     * 切换账号 - 与 Kiro-auto-register 流程一致:
+     * 1. 验证凭证完整性
+     * 2. 刷新 Token (确保写入 SSO 缓存的是新鲜的)
+     * 3. 写入 SSO 缓存
+     * 4. 更新账号状态
+     */
     async switchAccount(id: string): Promise<{ success: boolean; error?: string }> {
         const account = this.accounts.find(a => a.id === id);
         if (!account) {
             return { success: false, error: '账号不存在' };
         }
 
-        const result = switchToAccount(account);
+        // 1. 凭证验证 (与 Kiro-auto-register AccountCard.handleSwitch 一致)
+        const validation = validateCredentials(account);
+        if (!validation.valid) {
+            return { success: false, error: validation.error };
+        }
+
+        // 2. 刷新 Token (补偿扩展没有后台自动刷新机制)
+        let freshAccessToken: string | undefined;
+        let freshRefreshToken: string | undefined;
+        try {
+            console.log(`${LOG_PREFIX} 切换前刷新 Token: ${account.label}`);
+            const refreshResult = await refreshTokenByMethod(
+                account.refreshToken,
+                account.clientId || '',
+                account.clientSecret || '',
+                account.region,
+                account.authMethod
+            );
+            if (refreshResult.success && refreshResult.accessToken) {
+                freshAccessToken = refreshResult.accessToken;
+                freshRefreshToken = refreshResult.refreshToken;
+                // 更新账号存储中的 Token
+                account.accessToken = freshAccessToken;
+                if (freshRefreshToken) account.refreshToken = freshRefreshToken;
+                account.expiresAt = refreshResult.expiresIn
+                    ? new Date(Date.now() + refreshResult.expiresIn * 1000).toISOString()
+                    : undefined;
+                console.log(`${LOG_PREFIX} Token 刷新成功`);
+            } else {
+                console.warn(`${LOG_PREFIX} Token 刷新失败: ${refreshResult.error}，使用现有 Token 切换`);
+            }
+        } catch (e) {
+            console.warn(`${LOG_PREFIX} Token 刷新异常，使用现有 Token 切换:`, e);
+        }
+
+        // 3. 写入 SSO 缓存 (传入刷新后的 Token)
+        const result = switchToAccount(account, {
+            accessToken: freshAccessToken,
+            refreshToken: freshRefreshToken
+        });
+
         if (result.success) {
             this.activeAccountId = id;
             this.saveAccounts();
@@ -161,21 +211,42 @@ export class AccountManager {
         return result;
     }
 
-    /** 切换到下一个账号（循环） */
+    /**
+     * 切换到下一个可用账号 - 与 Kiro-auto-register checkAndAutoSwitch 一致:
+     * 跳过封禁/过期/凭证不完整的账号
+     */
     async switchNext(): Promise<{ success: boolean; accountLabel?: string; error?: string }> {
         if (this.accounts.length === 0) {
             return { success: false, error: '没有可用账号' };
         }
 
-        let nextIndex = 0;
-        if (this.activeAccountId) {
-            const currentIndex = this.accounts.findIndex(a => a.id === this.activeAccountId);
-            nextIndex = (currentIndex + 1) % this.accounts.length;
+        const currentIndex = this.activeAccountId
+            ? this.accounts.findIndex(a => a.id === this.activeAccountId)
+            : -1;
+
+        // 从当前账号之后开始循环查找可用账号
+        for (let i = 1; i <= this.accounts.length; i++) {
+            const nextIndex = (currentIndex + i) % this.accounts.length;
+            const candidate = this.accounts[nextIndex];
+
+            // 跳过封禁账号 (与 Kiro-auto-register checkAndAutoSwitch 一致)
+            if (candidate.status === 'banned') {
+                console.log(`${LOG_PREFIX} 跳过封禁账号: ${candidate.label}`);
+                continue;
+            }
+
+            // 跳过凭证不完整的账号
+            const validation = validateCredentials(candidate);
+            if (!validation.valid) {
+                console.log(`${LOG_PREFIX} 跳过凭证不完整账号: ${candidate.label}`);
+                continue;
+            }
+
+            const result = await this.switchAccount(candidate.id);
+            return { ...result, accountLabel: candidate.label };
         }
 
-        const nextAccount = this.accounts[nextIndex];
-        const result = await this.switchAccount(nextAccount.id);
-        return { ...result, accountLabel: nextAccount.label };
+        return { success: false, error: '没有可用的账号（全部封禁或凭证不完整）' };
     }
 
     // ==================== 验证 ====================
@@ -294,14 +365,184 @@ export class AccountManager {
         });
     }
 
-    importFromJson(jsonString: string): { success: boolean; imported: number; error?: string } {
+    private parseExtraData(raw: unknown): Record<string, unknown> {
+        if (raw && typeof raw === 'object') return raw as Record<string, unknown>;
+        if (typeof raw === 'string' && raw.trim() !== '') {
+            try {
+                const parsed = JSON.parse(raw);
+                if (parsed && typeof parsed === 'object') return parsed as Record<string, unknown>;
+            } catch {}
+        }
+        return {};
+    }
+
+    private pickString(...values: unknown[]): string | undefined {
+        for (const value of values) {
+            if (typeof value === 'string' && value.trim() !== '') return value.trim();
+        }
+        return undefined;
+    }
+
+    private normalizeProvider(value: string | undefined): Provider {
+        if (value === 'Github' || value === 'Google' || value === 'BuilderId') return value;
+        return 'BuilderId';
+    }
+
+    private normalizeAuthMethod(value: string | undefined, hasClientSecrets: boolean): AuthMethod {
+        if (value === 'IdC' || value === 'social') return value;
+        return hasClientSecrets ? 'IdC' : 'social';
+    }
+
+    private normalizeServerAccount(item: any): {
+        label: string;
+        email?: string;
+        accessToken: string;
+        refreshToken: string;
+        clientId?: string;
+        clientSecret?: string;
+        region?: string;
+        authMethod?: AuthMethod;
+        provider?: Provider;
+    } | null {
+        const extraData = this.parseExtraData(item?.extraData);
+        const accessToken = this.pickString(item?.accessToken, item?.token, item?.aws_sso_access_token);
+        const refreshToken = this.pickString(item?.refreshToken, item?.aws_sso_refresh_token);
+        const clientId = this.pickString(item?.clientId, item?.aws_sso_client_id, extraData.clientId);
+        const clientSecret = this.pickString(item?.clientSecret, item?.aws_sso_client_secret, extraData.clientSecret);
+
+        if (!accessToken || !refreshToken) return null;
+
+        const provider = this.normalizeProvider(this.pickString(item?.provider, item?.aws_sso_provider));
+        const authMethod = this.normalizeAuthMethod(this.pickString(item?.authMethod, item?.auth_method), !!(clientId && clientSecret));
+
+        return {
+            label: this.pickString(item?.label, item?.name, item?.email) || `服务器账号 ${this.accounts.length + 1}`,
+            email: this.pickString(item?.email),
+            accessToken,
+            refreshToken,
+            clientId,
+            clientSecret,
+            region: this.pickString(item?.region, item?.aws_sso_region) || 'us-east-1',
+            authMethod,
+            provider
+        };
+    }
+
+    private requestServerAccount(apiBaseUrl: string, authCode: string): Promise<any> {
+        return new Promise((resolve) => {
+            try {
+                const url = new URL('/api/account/get', apiBaseUrl);
+                const isHttps = url.protocol === 'https:';
+                const client = isHttps ? https : http;
+                const payload = JSON.stringify({
+                    auth_code: authCode,
+                    ide_type: 'kiro',
+                    device_info: {
+                        machineId: getDeviceId(),
+                        platform: process.platform,
+                        hostname: process.env.COMPUTERNAME || ''
+                    }
+                });
+
+                const req = client.request({
+                    hostname: url.hostname,
+                    port: url.port || (isHttps ? 443 : 80),
+                    path: url.pathname,
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Content-Length': Buffer.byteLength(payload)
+                    },
+                    timeout: 10000
+                }, (res) => {
+                    let data = '';
+                    res.on('data', (chunk: Buffer | string) => { data += chunk.toString(); });
+                    res.on('end', () => {
+                        try {
+                            const parsed = JSON.parse(data);
+                            resolve(parsed);
+                        } catch {
+                            resolve({ success: false, error: '服务器响应解析失败' });
+                        }
+                    });
+                });
+
+                req.on('error', (e) => resolve({ success: false, error: e.message }));
+                req.on('timeout', () => {
+                    req.destroy();
+                    resolve({ success: false, error: '请求超时' });
+                });
+                req.write(payload);
+                req.end();
+            } catch (e) {
+                resolve({ success: false, error: e instanceof Error ? e.message : '请求失败' });
+            }
+        });
+    }
+
+    async importFromServer(params: {
+        apiBaseUrl: string;
+        authCode: string;
+    }): Promise<{ success: boolean; account?: KiroAccount; error?: string }> {
+        if (!params.authCode) {
+            return { success: false, error: '缺少激活码，无法从服务器获取账号' };
+        }
+
+        const response = await this.requestServerAccount(params.apiBaseUrl, params.authCode);
+        if (!response?.success || !response?.data) {
+            return { success: false, error: response?.error || '服务器暂无可分配账号' };
+        }
+
+        const normalized = this.normalizeServerAccount(response.data);
+        if (!normalized) {
+            return { success: false, error: '服务器账号数据不完整（缺少 accessToken/refreshToken）' };
+        }
+
+        return this.addAccount(normalized);
+    }
+
+    /**
+     * 标准化账号数据 - 兼容 kiro-auto-register 格式
+     * kiro-auto-register 字段: aws_sso_access_token, aws_sso_refresh_token,
+     * aws_sso_client_id, aws_sso_client_secret, aws_sso_region, aws_sso_provider
+     */
+    private normalizeAccountItem(item: any): any {
+        // 如果已经是标准格式，直接返回
+        if (item.accessToken && item.refreshToken) return item;
+
+        // 检测 kiro-auto-register 格式
+        if (item.aws_sso_access_token || item.aws_sso_refresh_token) {
+            return {
+                accessToken: item.aws_sso_access_token,
+                refreshToken: item.aws_sso_refresh_token,
+                clientId: item.aws_sso_client_id,
+                clientSecret: item.aws_sso_client_secret,
+                region: item.aws_sso_region || 'us-east-1',
+                provider: item.aws_sso_provider || 'BuilderId',
+                authMethod: 'IdC' as AuthMethod,
+                email: item.email,
+                label: item.name || item.email,
+            };
+        }
+
+        // 兜底：原样返回，后续校验会跳过无效项
+        return item;
+    }
+
+    importFromJson(jsonString: string): { success: boolean; imported: number; skipped?: number; error?: string } {
         try {
             const data = JSON.parse(jsonString);
             const accountsToImport = Array.isArray(data) ? data : (data.accounts || [data]);
             let imported = 0;
+            let skipped = 0;
 
-            for (const item of accountsToImport) {
-                if (!item.accessToken || !item.refreshToken) continue;
+            for (const raw of accountsToImport) {
+                const item = this.normalizeAccountItem(raw);
+
+                if (!item.accessToken || !item.refreshToken) {
+                    skipped++;
+                    continue;
+                }
 
                 const result = this.addAccount({
                     label: item.label || item.email || `导入账号 ${this.accounts.length + 1}`,
@@ -318,7 +559,7 @@ export class AccountManager {
                 if (result.success) imported++;
             }
 
-            return { success: true, imported };
+            return { success: true, imported, skipped };
         } catch (e) {
             return { success: false, imported: 0, error: 'JSON 格式无效' };
         }
