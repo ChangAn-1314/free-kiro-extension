@@ -374,7 +374,7 @@ export class ActivationManager {
 
     private getBaseUrl(): URL {
         const config = vscode.workspace.getConfiguration('kiro-switcher');
-        const apiUrl = config.get<string>('activationApiUrl', 'https://api.keyss.top');
+        const apiUrl = config.get<string>('activationApiUrl', 'https://api.dev.keyss.top');
         return new URL(apiUrl);
     }
 

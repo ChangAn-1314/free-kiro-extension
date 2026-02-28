@@ -11,17 +11,16 @@ import { getDeviceId } from '../activation/device';
 
 export class AccountManager {
     private context: vscode.ExtensionContext;
-    private accounts: KiroAccount[] = [];
-    private activeAccountId: string | undefined;
+    private account: KiroAccount | null = null;
 
     constructor(context: vscode.ExtensionContext) {
         this.context = context;
-        this.loadAccounts();
+        this.loadAccount();
     }
 
     // ==================== 加载/保存 ====================
 
-    private loadAccounts(): void {
+    private loadAccount(): void {
         try {
             const encrypted = this.context.globalState.get<string>(STORAGE_KEY);
             if (!encrypted) return;
@@ -33,19 +32,23 @@ export class AccountManager {
             }
 
             const store: EncryptedAccountStore = JSON.parse(decrypted);
-            this.accounts = store.accounts || [];
-            this.activeAccountId = store.activeAccountId;
-            console.log(`${LOG_PREFIX} 已加载 ${this.accounts.length} 个账号`);
+            const loaded = store.accounts || [];
+            const active = store.activeAccountId
+                ? loaded.find(a => a.id === store.activeAccountId)
+                : undefined;
+            const single = active || loaded[0];
+            this.account = single || null;
+            console.log(`${LOG_PREFIX} 已加载 ${this.account ? 1 : 0} 个账号（单账号模式）`);
         } catch (e) {
             console.error(`${LOG_PREFIX} 加载账号失败:`, e);
         }
     }
 
-    private saveAccounts(): void {
+    private saveAccount(): void {
         try {
             const store: EncryptedAccountStore = {
-                accounts: this.accounts,
-                activeAccountId: this.activeAccountId,
+                accounts: this.account ? [this.account] : [],
+                activeAccountId: this.account?.id,
                 updatedAt: Date.now()
             };
             const encrypted = encrypt(JSON.stringify(store));
@@ -57,19 +60,26 @@ export class AccountManager {
         }
     }
 
-    // ==================== CRUD ====================
+    // ==================== 读取 ====================
 
     getAccounts(): KiroAccount[] {
-        return [...this.accounts];
+        return this.account ? [this.account] : [];
     }
 
     getActiveAccountId(): string | undefined {
-        return this.activeAccountId;
+        return this.account?.id;
+    }
+
+    getCurrentAccount(): KiroAccount | undefined {
+        return this.account || undefined;
     }
 
     getAccount(id: string): KiroAccount | undefined {
-        return this.accounts.find(a => a.id === id);
+        if (!this.account) return undefined;
+        return this.account.id === id ? this.account : undefined;
     }
+
+    // ==================== 设置/删除 ====================
 
     addAccount(data: {
         label: string;
@@ -82,15 +92,9 @@ export class AccountManager {
         provider?: Provider;
         email?: string;
     }): { success: boolean; account?: KiroAccount; error?: string } {
-        // 检查是否已存在相同 accessToken 的账号
-        const existing = this.accounts.find(a => a.accessToken === data.accessToken);
-        if (existing) {
-            return { success: false, error: '该账号已存在' };
-        }
-
         const account: KiroAccount = {
             id: generateUUID(),
-            label: data.label || `账号 ${this.accounts.length + 1}`,
+            label: data.label || '当前账号',
             email: data.email,
             accessToken: data.accessToken,
             refreshToken: data.refreshToken,
@@ -102,268 +106,177 @@ export class AccountManager {
             status: 'unknown',
             addedAt: Date.now()
         };
-
-        this.accounts.push(account);
-        this.saveAccounts();
-        console.log(`${LOG_PREFIX} 添加账号: ${account.label}`);
+        this.account = account;
+        this.saveAccount();
+        console.log(`${LOG_PREFIX} 当前账号已更新: ${account.label}`);
         return { success: true, account };
     }
 
     removeAccount(id: string): { success: boolean; error?: string } {
-        const index = this.accounts.findIndex(a => a.id === id);
-        if (index === -1) {
+        if (!this.account || this.account.id !== id) {
             return { success: false, error: '账号不存在' };
         }
-
-        this.accounts.splice(index, 1);
-        if (this.activeAccountId === id) {
-            this.activeAccountId = undefined;
-        }
-        this.saveAccounts();
+        this.account = null;
+        this.saveAccount();
         return { success: true };
     }
 
     updateAccount(id: string, data: Partial<KiroAccount>): { success: boolean; error?: string } {
-        const account = this.accounts.find(a => a.id === id);
-        if (!account) {
+        if (!this.account || this.account.id !== id) {
             return { success: false, error: '账号不存在' };
         }
-
-        // 只更新允许修改的字段
-        if (data.label !== undefined) account.label = data.label;
-        if (data.email !== undefined) account.email = data.email;
-        if (data.accessToken !== undefined) account.accessToken = data.accessToken;
-        if (data.refreshToken !== undefined) account.refreshToken = data.refreshToken;
-        if (data.clientId !== undefined) account.clientId = data.clientId;
-        if (data.clientSecret !== undefined) account.clientSecret = data.clientSecret;
-        if (data.region !== undefined) account.region = data.region;
-        if (data.authMethod !== undefined) account.authMethod = data.authMethod;
-        if (data.provider !== undefined) account.provider = data.provider;
-        if (data.status !== undefined) account.status = data.status;
-        if (data.lastChecked !== undefined) account.lastChecked = data.lastChecked;
-        if (data.expiresAt !== undefined) account.expiresAt = data.expiresAt;
-
-        this.saveAccounts();
+        if (data.label !== undefined) this.account.label = data.label;
+        if (data.email !== undefined) this.account.email = data.email;
+        if (data.accessToken !== undefined) this.account.accessToken = data.accessToken;
+        if (data.refreshToken !== undefined) this.account.refreshToken = data.refreshToken;
+        if (data.clientId !== undefined) this.account.clientId = data.clientId;
+        if (data.clientSecret !== undefined) this.account.clientSecret = data.clientSecret;
+        if (data.region !== undefined) this.account.region = data.region;
+        if (data.authMethod !== undefined) this.account.authMethod = data.authMethod;
+        if (data.provider !== undefined) this.account.provider = data.provider;
+        if (data.status !== undefined) this.account.status = data.status;
+        if (data.lastChecked !== undefined) this.account.lastChecked = data.lastChecked;
+        if (data.expiresAt !== undefined) this.account.expiresAt = data.expiresAt;
+        this.saveAccount();
         return { success: true };
     }
 
-    // ==================== 切换 ====================
+    // ==================== 激活当前账号（写入 SSO） ====================
 
-    /**
-     * 切换账号 - 与 Kiro-auto-register 流程一致:
-     * 1. 验证凭证完整性
-     * 2. 刷新 Token (确保写入 SSO 缓存的是新鲜的)
-     * 3. 写入 SSO 缓存
-     * 4. 更新账号状态
-     */
     async switchAccount(id: string): Promise<{ success: boolean; error?: string }> {
-        const account = this.accounts.find(a => a.id === id);
-        if (!account) {
+        if (!this.account || this.account.id !== id) {
             return { success: false, error: '账号不存在' };
         }
 
-        // 1. 凭证验证 (与 Kiro-auto-register AccountCard.handleSwitch 一致)
-        const validation = validateCredentials(account);
+        const validation = validateCredentials(this.account);
         if (!validation.valid) {
             return { success: false, error: validation.error };
         }
 
-        // 2. 刷新 Token (补偿扩展没有后台自动刷新机制)
         let freshAccessToken: string | undefined;
         let freshRefreshToken: string | undefined;
+
         try {
-            console.log(`${LOG_PREFIX} 切换前刷新 Token: ${account.label}`);
             const refreshResult = await refreshTokenByMethod(
-                account.refreshToken,
-                account.clientId || '',
-                account.clientSecret || '',
-                account.region,
-                account.authMethod
+                this.account.refreshToken,
+                this.account.clientId || '',
+                this.account.clientSecret || '',
+                this.account.region,
+                this.account.authMethod
             );
             if (refreshResult.success && refreshResult.accessToken) {
                 freshAccessToken = refreshResult.accessToken;
                 freshRefreshToken = refreshResult.refreshToken;
-                // 更新账号存储中的 Token
-                account.accessToken = freshAccessToken;
-                if (freshRefreshToken) account.refreshToken = freshRefreshToken;
-                account.expiresAt = refreshResult.expiresIn
+                this.account.accessToken = freshAccessToken;
+                if (freshRefreshToken) this.account.refreshToken = freshRefreshToken;
+                this.account.expiresAt = refreshResult.expiresIn
                     ? new Date(Date.now() + refreshResult.expiresIn * 1000).toISOString()
                     : undefined;
-                console.log(`${LOG_PREFIX} Token 刷新成功`);
-            } else {
-                console.warn(`${LOG_PREFIX} Token 刷新失败: ${refreshResult.error}，使用现有 Token 切换`);
+                this.saveAccount();
             }
         } catch (e) {
-            console.warn(`${LOG_PREFIX} Token 刷新异常，使用现有 Token 切换:`, e);
+            console.warn(`${LOG_PREFIX} 刷新 token 异常，使用原 token 写入 SSO:`, e);
         }
 
-        // 3. 写入 SSO 缓存 (传入刷新后的 Token)
-        const result = switchToAccount(account, {
+        const result = switchToAccount(this.account, {
             accessToken: freshAccessToken,
             refreshToken: freshRefreshToken
         });
-
-        if (result.success) {
-            this.activeAccountId = id;
-            this.saveAccounts();
-            console.log(`${LOG_PREFIX} 已切换到: ${account.label}`);
-        }
         return result;
     }
 
-    /**
-     * 切换到下一个可用账号 - 与 Kiro-auto-register checkAndAutoSwitch 一致:
-     * 跳过封禁/过期/凭证不完整的账号
-     */
     async switchNext(): Promise<{ success: boolean; accountLabel?: string; error?: string }> {
-        if (this.accounts.length === 0) {
-            return { success: false, error: '没有可用账号' };
-        }
-
-        const currentIndex = this.activeAccountId
-            ? this.accounts.findIndex(a => a.id === this.activeAccountId)
-            : -1;
-
-        // 从当前账号之后开始循环查找可用账号
-        for (let i = 1; i <= this.accounts.length; i++) {
-            const nextIndex = (currentIndex + i) % this.accounts.length;
-            const candidate = this.accounts[nextIndex];
-
-            // 跳过封禁账号 (与 Kiro-auto-register checkAndAutoSwitch 一致)
-            if (candidate.status === 'banned') {
-                console.log(`${LOG_PREFIX} 跳过封禁账号: ${candidate.label}`);
-                continue;
-            }
-
-            // 跳过凭证不完整的账号
-            const validation = validateCredentials(candidate);
-            if (!validation.valid) {
-                console.log(`${LOG_PREFIX} 跳过凭证不完整账号: ${candidate.label}`);
-                continue;
-            }
-
-            const result = await this.switchAccount(candidate.id);
-            return { ...result, accountLabel: candidate.label };
-        }
-
-        return { success: false, error: '没有可用的账号（全部封禁或凭证不完整）' };
+        return { success: false, error: '单账号模式不支持该操作，请使用“从服务器换号”' };
     }
 
-    // ==================== 验证 ====================
+    // ==================== 检查状态（封禁/信息） ====================
 
     async verifyAccount(id: string): Promise<{ success: boolean; error?: string }> {
-        const account = this.accounts.find(a => a.id === id);
-        if (!account) {
+        if (!this.account || this.account.id !== id) {
             return { success: false, error: '账号不存在' };
         }
 
-        const result = await verifyAccount(account);
-        account.status = result.status;
-        account.lastChecked = Date.now();
-        if (result.email) account.email = result.email;
+        const result = await verifyAccount(this.account);
+        this.account.status = result.status;
+        this.account.lastChecked = Date.now();
+        if (result.email) this.account.email = result.email;
+        if (result.newAccessToken) this.account.accessToken = result.newAccessToken;
+        if (result.newRefreshToken) this.account.refreshToken = result.newRefreshToken;
+        this.saveAccount();
 
-        // 如果 token 被刷新了，更新存储
-        if (result.newAccessToken) account.accessToken = result.newAccessToken;
-        if (result.newRefreshToken) account.refreshToken = result.newRefreshToken;
-
-        this.saveAccounts();
         return { success: result.success, error: result.error };
     }
 
-    async verifyAll(): Promise<{ total: number; active: number; expired: number; banned: number }> {
-        const results = { total: this.accounts.length, active: 0, expired: 0, banned: 0 };
-
-        for (const account of this.accounts) {
-            const result = await verifyAccount(account);
-            account.status = result.status;
-            account.lastChecked = Date.now();
-            if (result.email) account.email = result.email;
-            if (result.newAccessToken) account.accessToken = result.newAccessToken;
-            if (result.newRefreshToken) account.refreshToken = result.newRefreshToken;
-
-            switch (result.status) {
-                case 'active': results.active++; break;
-                case 'expired': results.expired++; break;
-                case 'banned': results.banned++; break;
-            }
+    async verifyCurrent(): Promise<{ success: boolean; status?: 'active' | 'expired' | 'banned' | 'unknown'; error?: string }> {
+        if (!this.account) {
+            return { success: false, error: '当前无账号' };
         }
+        const result = await this.verifyAccount(this.account.id);
+        return {
+            success: result.success,
+            status: this.account.status || 'unknown',
+            error: result.error
+        };
+    }
 
-        this.saveAccounts();
-        return results;
+    async verifyAll(): Promise<{ total: number; active: number; expired: number; banned: number }> {
+        if (!this.account) {
+            return { total: 0, active: 0, expired: 0, banned: 0 };
+        }
+        await this.verifyCurrent();
+        return {
+            total: 1,
+            active: this.account.status === 'active' ? 1 : 0,
+            expired: this.account.status === 'expired' ? 1 : 0,
+            banned: this.account.status === 'banned' ? 1 : 0
+        };
     }
 
     // ==================== Token 刷新 ====================
 
     async refreshAccountToken(id: string): Promise<{ success: boolean; error?: string }> {
-        const account = this.accounts.find(a => a.id === id);
-        if (!account) {
+        if (!this.account || this.account.id !== id) {
             return { success: false, error: '账号不存在' };
         }
 
         const result = await refreshTokenByMethod(
-            account.refreshToken,
-            account.clientId || '',
-            account.clientSecret || '',
-            account.region,
-            account.authMethod
+            this.account.refreshToken,
+            this.account.clientId || '',
+            this.account.clientSecret || '',
+            this.account.region,
+            this.account.authMethod
         );
 
         if (result.success && result.accessToken) {
-            account.accessToken = result.accessToken;
-            if (result.refreshToken) account.refreshToken = result.refreshToken;
-            account.expiresAt = result.expiresIn
+            this.account.accessToken = result.accessToken;
+            if (result.refreshToken) this.account.refreshToken = result.refreshToken;
+            this.account.expiresAt = result.expiresIn
                 ? new Date(Date.now() + result.expiresIn * 1000).toISOString()
                 : undefined;
-            this.saveAccounts();
+            this.saveAccount();
         }
 
         return { success: result.success, error: result.error };
     }
 
+    async refreshCurrent(): Promise<{ success: boolean; error?: string }> {
+        if (!this.account) return { success: false, error: '当前无账号' };
+        return this.refreshAccountToken(this.account.id);
+    }
+
     async refreshAll(): Promise<{ total: number; success: number; failed: number }> {
-        const results = { total: this.accounts.length, success: 0, failed: 0 };
-
-        for (const account of this.accounts) {
-            const result = await refreshTokenByMethod(
-                account.refreshToken,
-                account.clientId || '',
-                account.clientSecret || '',
-                account.region,
-                account.authMethod
-            );
-
-            if (result.success && result.accessToken) {
-                account.accessToken = result.accessToken;
-                if (result.refreshToken) account.refreshToken = result.refreshToken;
-                results.success++;
-            } else {
-                results.failed++;
-            }
+        if (!this.account) {
+            return { total: 0, success: 0, failed: 0 };
         }
-
-        this.saveAccounts();
-        return results;
+        const result = await this.refreshCurrent();
+        return {
+            total: 1,
+            success: result.success ? 1 : 0,
+            failed: result.success ? 0 : 1
+        };
     }
 
-    // ==================== 导入/导出 ====================
-
-    importFromCurrentSession(): { success: boolean; account?: KiroAccount; error?: string } {
-        const session = readCurrentSession();
-        if (!session.success || !session.data) {
-            return { success: false, error: session.error || '读取会话失败' };
-        }
-
-        return this.addAccount({
-            label: `Kiro 账号 ${this.accounts.length + 1}`,
-            accessToken: session.data.accessToken,
-            refreshToken: session.data.refreshToken,
-            clientId: session.data.clientId,
-            clientSecret: session.data.clientSecret,
-            region: session.data.region,
-            authMethod: session.data.authMethod as AuthMethod,
-            provider: session.data.provider as Provider
-        });
-    }
+    // ==================== 服务器换号 ====================
 
     private parseExtraData(raw: unknown): Record<string, unknown> {
         if (raw && typeof raw === 'object') return raw as Record<string, unknown>;
@@ -416,7 +329,7 @@ export class AccountManager {
         const authMethod = this.normalizeAuthMethod(this.pickString(item?.authMethod, item?.auth_method), !!(clientId && clientSecret));
 
         return {
-            label: this.pickString(item?.label, item?.name, item?.email) || `服务器账号 ${this.accounts.length + 1}`,
+            label: this.pickString(item?.label, item?.name, item?.email) || '服务器账号',
             email: this.pickString(item?.email),
             accessToken,
             refreshToken,
@@ -498,85 +411,62 @@ export class AccountManager {
             return { success: false, error: '服务器账号数据不完整（缺少 accessToken/refreshToken）' };
         }
 
-        return this.addAccount(normalized);
-    }
-
-    /**
-     * 标准化账号数据 - 兼容 kiro-auto-register 格式
-     * kiro-auto-register 字段: aws_sso_access_token, aws_sso_refresh_token,
-     * aws_sso_client_id, aws_sso_client_secret, aws_sso_region, aws_sso_provider
-     */
-    private normalizeAccountItem(item: any): any {
-        // 如果已经是标准格式，直接返回
-        if (item.accessToken && item.refreshToken) return item;
-
-        // 检测 kiro-auto-register 格式
-        if (item.aws_sso_access_token || item.aws_sso_refresh_token) {
-            return {
-                accessToken: item.aws_sso_access_token,
-                refreshToken: item.aws_sso_refresh_token,
-                clientId: item.aws_sso_client_id,
-                clientSecret: item.aws_sso_client_secret,
-                region: item.aws_sso_region || 'us-east-1',
-                provider: item.aws_sso_provider || 'BuilderId',
-                authMethod: 'IdC' as AuthMethod,
-                email: item.email,
-                label: item.name || item.email,
-            };
+        const added = this.addAccount(normalized);
+        if (!added.success || !added.account) {
+            return { success: false, error: added.error || '保存账号失败' };
         }
 
-        // 兜底：原样返回，后续校验会跳过无效项
-        return item;
+        const switched = await this.switchAccount(added.account.id);
+        if (!switched.success) {
+            return { success: false, error: switched.error || '账号写入 SSO 失败' };
+        }
+
+        await this.verifyCurrent();
+        return { success: true, account: this.account || undefined };
     }
 
-    importFromJson(jsonString: string): { success: boolean; imported: number; skipped?: number; error?: string } {
-        try {
-            const data = JSON.parse(jsonString);
-            const accountsToImport = Array.isArray(data) ? data : (data.accounts || [data]);
-            let imported = 0;
-            let skipped = 0;
+    async replaceFromServer(params: {
+        apiBaseUrl: string;
+        authCode: string;
+    }): Promise<{ success: boolean; account?: KiroAccount; error?: string }> {
+        return this.importFromServer(params);
+    }
 
-            for (const raw of accountsToImport) {
-                const item = this.normalizeAccountItem(raw);
+    // ==================== 兼容保留 ====================
 
-                if (!item.accessToken || !item.refreshToken) {
-                    skipped++;
-                    continue;
-                }
-
-                const result = this.addAccount({
-                    label: item.label || item.email || `导入账号 ${this.accounts.length + 1}`,
-                    accessToken: item.accessToken,
-                    refreshToken: item.refreshToken,
-                    clientId: item.clientId,
-                    clientSecret: item.clientSecret,
-                    region: item.region,
-                    authMethod: item.authMethod,
-                    provider: item.provider,
-                    email: item.email
-                });
-
-                if (result.success) imported++;
-            }
-
-            return { success: true, imported, skipped };
-        } catch (e) {
-            return { success: false, imported: 0, error: 'JSON 格式无效' };
+    importFromCurrentSession(): { success: boolean; account?: KiroAccount; error?: string } {
+        const session = readCurrentSession();
+        if (!session.success || !session.data) {
+            return { success: false, error: session.error || '读取会话失败' };
         }
+        return this.addAccount({
+            label: '当前账号',
+            accessToken: session.data.accessToken,
+            refreshToken: session.data.refreshToken,
+            clientId: session.data.clientId,
+            clientSecret: session.data.clientSecret,
+            region: session.data.region,
+            authMethod: session.data.authMethod as AuthMethod,
+            provider: session.data.provider as Provider
+        });
+    }
+
+    importFromJson(_jsonString: string): { success: boolean; imported: number; skipped?: number; error?: string } {
+        return { success: false, imported: 0, error: '单账号模式已禁用 JSON 导入' };
     }
 
     exportToJson(): string {
-        const exportData = this.accounts.map(a => ({
-            label: a.label,
-            email: a.email,
-            accessToken: a.accessToken,
-            refreshToken: a.refreshToken,
-            clientId: a.clientId,
-            clientSecret: a.clientSecret,
-            region: a.region,
-            authMethod: a.authMethod,
-            provider: a.provider
-        }));
-        return JSON.stringify(exportData, null, 2);
+        if (!this.account) return '[]';
+        return JSON.stringify([{
+            label: this.account.label,
+            email: this.account.email,
+            accessToken: this.account.accessToken,
+            refreshToken: this.account.refreshToken,
+            clientId: this.account.clientId,
+            clientSecret: this.account.clientSecret,
+            region: this.account.region,
+            authMethod: this.account.authMethod,
+            provider: this.account.provider
+        }], null, 2);
     }
 }

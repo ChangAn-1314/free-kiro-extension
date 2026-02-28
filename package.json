@@ -24,14 +24,6 @@
       {
         "command": "kiro-switcher.openPanel",
         "title": "Kiro Switcher: 打开面板"
-      },
-      {
-        "command": "kiro-switcher.switchNext",
-        "title": "Kiro Switcher: 切换下一个账号"
-      },
-      {
-        "command": "kiro-switcher.importFromSession",
-        "title": "Kiro Switcher: 从当前会话导入账号"
       }
     ],
     "viewsContainers": {
@@ -58,13 +50,8 @@
       "properties": {
         "kiro-switcher.activationApiUrl": {
           "type": "string",
-          "default": "https://api.keyss.top",
+          "default": "https://api.dev.keyss.top",
           "description": "激活与授权验证接口的基础地址（例如 https://api.example.com）"
-        },
-        "kiro-switcher.testMode": {
-          "type": "boolean",
-          "default": true,
-          "description": "测试模式（无需激活即可使用）"
         }
       }
     }

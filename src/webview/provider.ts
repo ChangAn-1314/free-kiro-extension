@@ -16,7 +16,6 @@ export class KiroSwitcherWebviewProvider implements vscode.WebviewViewProvider {
     private _context: vscode.ExtensionContext;
     private _accountManager: AccountManager;
     private _activationManager?: ActivationManager;
-    private _testMode: boolean = false;
 
     constructor(extensionUri: vscode.Uri, context: vscode.ExtensionContext, accountManager: AccountManager) {
         this._extensionUri = extensionUri;
@@ -28,16 +27,11 @@ export class KiroSwitcherWebviewProvider implements vscode.WebviewViewProvider {
         this._activationManager = manager;
     }
 
-    setTestMode(enabled: boolean): void {
-        this._testMode = enabled;
-    }
-
     refreshAccounts(): void {
         this.sendAccounts();
     }
 
     private checkIsActivated(): boolean {
-        if (this._testMode) return true;
         return this._activationManager ? this._activationManager.isActivated() : false;
     }
 
@@ -81,59 +75,31 @@ export class KiroSwitcherWebviewProvider implements vscode.WebviewViewProvider {
                 case 'getAccounts':
                     this.sendAccounts();
                     break;
-                case 'switchAccount':
-                    if (!this.checkIsActivated()) { this.sendNotActivatedError(); return; }
-                    await this.handleSwitch(message.id);
-                    break;
-                case 'addAccount':
-                    if (!this.checkIsActivated()) { this.sendNotActivatedError(); return; }
-                    this.handleAdd(message.data);
-                    break;
-                case 'removeAccount':
-                    if (!this.checkIsActivated()) { this.sendNotActivatedError(); return; }
-                    this.handleRemove(message.id);
-                    break;
-                case 'editAccount':
-                    if (!this.checkIsActivated()) { this.sendNotActivatedError(); return; }
-                    this.handleEdit(message.id, message.data);
-                    break;
-                case 'verifyAccount':
-                    if (!this.checkIsActivated()) { this.sendNotActivatedError(); return; }
-                    await this.handleVerify(message.id);
-                    break;
-                case 'verifyAll':
-                    if (!this.checkIsActivated()) { this.sendNotActivatedError(); return; }
-                    await this.handleVerifyAll();
-                    break;
-                case 'refreshToken':
-                    if (!this.checkIsActivated()) { this.sendNotActivatedError(); return; }
-                    await this.handleRefreshToken(message.id);
-                    break;
-                case 'refreshAll':
-                    if (!this.checkIsActivated()) { this.sendNotActivatedError(); return; }
-                    await this.handleRefreshAll();
-                    break;
-                case 'importFromSession':
-                    if (!this.checkIsActivated()) { this.sendNotActivatedError(); return; }
-                    this.handleImportFromSession();
-                    break;
+                case 'replaceAccount':
                 case 'importFromServer':
                     if (!this.checkIsActivated()) { this.sendNotActivatedError(); return; }
-                    await this.handleImportFromServer();
+                    await this.handleReplaceAccount();
                     break;
-                case 'importFromJson':
+                case 'checkCurrent':
                     if (!this.checkIsActivated()) { this.sendNotActivatedError(); return; }
-                    await this.handleImportFromJson();
+                    await this.handleCheckCurrent();
                     break;
-                case 'exportAccounts':
+                case 'refreshCurrent':
                     if (!this.checkIsActivated()) { this.sendNotActivatedError(); return; }
-                    this.handleExport();
+                    await this.handleRefreshCurrent();
                     break;
                 case 'getIdeLanguage':
                     this._view?.webview.postMessage({ command: 'ideLanguage', language: vscode.env.language });
                     break;
             }
         });
+        this.updateActivationStatus();
+        this.sendAccounts();
+        if (this.checkIsActivated()) {
+            setTimeout(() => {
+                this.handleCheckCurrent().catch((e) => console.error(`${LOG_PREFIX} 自动检查失败:`, e));
+            }, 300);
+        }
 
         webviewView.onDidDispose(() => {});
     }
@@ -231,11 +197,10 @@ export class KiroSwitcherWebviewProvider implements vscode.WebviewViewProvider {
 
         this._view.webview.postMessage({
             command: 'updateActivation',
-            activated: activated || this._testMode,
+            activated,
             remaining,
             expireTime,
-            isForever,
-            testMode: this._testMode
+            isForever
         });
     }
 
@@ -248,74 +213,7 @@ export class KiroSwitcherWebviewProvider implements vscode.WebviewViewProvider {
         this._view.webview.postMessage({ command: 'accountsUpdate', accounts, activeId });
     }
 
-    private async handleSwitch(id: string): Promise<void> {
-        // 显示切换中状态
-        this._view?.webview.postMessage({ command: 'switchStart', id });
-
-        const result = await this._accountManager.switchAccount(id);
-        this._view?.webview.postMessage({ command: 'switchResult', ...result });
-        if (result.success) {
-            this.sendAccounts();
-            vscode.window.showInformationMessage(localText('账号切换成功，请重启 Kiro IDE 生效', 'Account switched. Restart Kiro IDE to take effect.'));
-        } else {
-            vscode.window.showErrorMessage(
-                localText(result.error || '切换失败', result.error || 'Switch failed')
-            );
-        }
-    }
-
-    private handleAdd(data: any): void {
-        const result = this._accountManager.addAccount(data);
-        this._view?.webview.postMessage({ command: 'addResult', ...result });
-        if (result.success) this.sendAccounts();
-    }
-
-    private handleRemove(id: string): void {
-        const result = this._accountManager.removeAccount(id);
-        this._view?.webview.postMessage({ command: 'removeResult', ...result });
-        if (result.success) this.sendAccounts();
-    }
-
-    private handleEdit(id: string, data: any): void {
-        const result = this._accountManager.updateAccount(id, data);
-        this._view?.webview.postMessage({ command: 'editResult', ...result });
-        if (result.success) this.sendAccounts();
-    }
-
-    private async handleVerify(id: string): Promise<void> {
-        this._view?.webview.postMessage({ command: 'verifyStart', id });
-        const result = await this._accountManager.verifyAccount(id);
-        this._view?.webview.postMessage({ command: 'verifyResult', id, ...result });
-        this.sendAccounts();
-    }
-
-    private async handleVerifyAll(): Promise<void> {
-        this._view?.webview.postMessage({ command: 'verifyAllStart' });
-        const result = await this._accountManager.verifyAll();
-        this._view?.webview.postMessage({ command: 'verifyAllResult', ...result });
-        this.sendAccounts();
-    }
-
-    private async handleRefreshToken(id: string): Promise<void> {
-        const result = await this._accountManager.refreshAccountToken(id);
-        this._view?.webview.postMessage({ command: 'refreshResult', id, ...result });
-        this.sendAccounts();
-    }
-
-    private async handleRefreshAll(): Promise<void> {
-        this._view?.webview.postMessage({ command: 'refreshAllStart' });
-        const result = await this._accountManager.refreshAll();
-        this._view?.webview.postMessage({ command: 'refreshAllResult', ...result });
-        this.sendAccounts();
-    }
-
-    private handleImportFromSession(): void {
-        const result = this._accountManager.importFromCurrentSession();
-        this._view?.webview.postMessage({ command: 'importResult', ...result });
-        if (result.success) this.sendAccounts();
-    }
-
-    private async handleImportFromServer(): Promise<void> {
+    private async handleReplaceAccount(): Promise<void> {
         const status = this._activationManager?.getStatus();
         const authCode = status?.code?.trim();
         if (!authCode) {
@@ -328,36 +226,30 @@ export class KiroSwitcherWebviewProvider implements vscode.WebviewViewProvider {
         }
 
         const config = vscode.workspace.getConfiguration('kiro-switcher');
-        const apiBaseUrl = config.get<string>('activationApiUrl', 'https://api.keyss.top');
-        const result = await this._accountManager.importFromServer({
+        const apiBaseUrl = config.get<string>('activationApiUrl', 'https://api.dev.keyss.top');
+        const result = await this._accountManager.replaceFromServer({
             apiBaseUrl,
             authCode
         });
         this._view?.webview.postMessage({ command: 'importResult', ...result });
-        if (result.success) this.sendAccounts();
+        if (result.success) {
+            await this.handleCheckCurrent();
+            this.sendAccounts();
+            vscode.window.showInformationMessage(localText('换号成功，请重启 Kiro IDE 生效', 'Account replaced. Restart Kiro IDE to take effect.'));
+        }
     }
 
-    private async handleImportFromJson(): Promise<void> {
-        const uris = await vscode.window.showOpenDialog({
-            canSelectMany: false,
-            canSelectFiles: true,
-            filters: { 'JSON': ['json'] },
-            openLabel: localText('导入', 'Import')
-        });
-        if (!uris || uris.length === 0) return;
-
-        const content = await vscode.workspace.fs.readFile(uris[0]);
-        const jsonString = Buffer.from(content).toString('utf-8');
-        const result = this._accountManager.importFromJson(jsonString);
-        this._view?.webview.postMessage({ command: 'importResult', ...result });
-        if (result.success) this.sendAccounts();
+    private async handleCheckCurrent(): Promise<void> {
+        this._view?.webview.postMessage({ command: 'verifyCurrentStart' });
+        const result = await this._accountManager.verifyCurrent();
+        this._view?.webview.postMessage({ command: 'verifyCurrentResult', ...result });
+        this.sendAccounts();
     }
 
-    private handleExport(): void {
-        const json = this._accountManager.exportToJson();
-        vscode.env.clipboard.writeText(json);
-        vscode.window.showInformationMessage(localText('账号数据已复制到剪贴板', 'Account data copied to clipboard'));
-        this._view?.webview.postMessage({ command: 'exportDone' });
+    private async handleRefreshCurrent(): Promise<void> {
+        const result = await this._accountManager.refreshCurrent();
+        this._view?.webview.postMessage({ command: 'refreshCurrentResult', ...result });
+        this.sendAccounts();
     }
 
     // ==================== HTML ====================
@@ -552,52 +444,13 @@ export class KiroSwitcherWebviewProvider implements vscode.WebviewViewProvider {
         <div id="mainContent">
             <div class="section">
                 <div class="section-title">当前账号</div>
-                <div id="currentAccount"><div class="current-account-empty">未选择账号</div></div>
+                <div id="currentAccount"><div class="current-account-empty">未获取账号，点击下方换号</div></div>
             </div>
             <div class="section">
                 <div class="toolbar">
-                    <button class="primary" onclick="importFromSession()">从会话导入</button>
-                    <button class="primary" onclick="importFromServer()">从服务器获取</button>
-                    <button onclick="verifyAll()">全部验证</button>
-                    <button class="amber" onclick="refreshAll()">刷新Token</button>
-                    <button onclick="exportAccounts()">导出</button>
-                </div>
-            </div>
-            <div class="section">
-                <div class="section-header">
-                    <div class="section-toggle" onclick="toggleSection('accountList')">
-                        <span id="accountListArrow" class="section-arrow">▼</span>
-                        <span class="section-title">账号列表</span>
-                    </div>
-                    <span id="accountCount" class="count-badge">0</span>
-                </div>
-                <div id="accountListBody" class="section-body">
-                    <div id="accountList" class="account-list">
-                        <div class="empty-tip">暂无账号，点击「从会话导入」或展开下方「添加账号」</div>
-                    </div>
-                </div>
-            </div>
-            <div class="section">
-                <div class="section-toggle" onclick="toggleSection('addForm')">
-                    <span id="addFormArrow" class="section-arrow collapsed">▼</span>
-                    <span class="section-title">手动添加</span>
-                </div>
-                <div id="addFormBody" class="section-body collapsed">
-                    <div class="form-group"><label class="form-label">标签名称</label><input id="addLabel" class="form-input" type="text" placeholder="给账号取个名字"></div>
-                    <div class="form-group"><label class="form-label">Access Token *</label><input id="addAccessToken" class="form-input" type="text" placeholder="eyJ..."></div>
-                    <div class="form-group"><label class="form-label">Refresh Token *</label><input id="addRefreshToken" class="form-input" type="text" placeholder=""></div>
-                    <div class="form-row">
-                        <div class="form-group"><label class="form-label">Client ID</label><input id="addClientId" class="form-input" type="text" placeholder="IdC 登录填写"></div>
-                        <div class="form-group"><label class="form-label">Client Secret</label><input id="addClientSecret" class="form-input" type="text" placeholder="IdC 登录填写"></div>
-                    </div>
-                    <div class="form-row">
-                        <div class="form-group"><label class="form-label">登录方式</label><select id="addAuthMethod" class="form-select"><option value="IdC">IdC (BuilderId)</option><option value="social">Social (Github/Google)</option></select></div>
-                        <div class="form-group"><label class="form-label">Provider</label><select id="addProvider" class="form-select"><option value="BuilderId">BuilderId</option><option value="Github">Github</option><option value="Google">Google</option></select></div>
-                    </div>
-                    <div class="form-actions">
-                        <button class="primary" onclick="addAccount()">添加</button>
-                        <button onclick="importFromJson()">从 JSON 导入</button>
-                    </div>
+                    <button class="primary" onclick="replaceAccount()">换号（从服务器获取）</button>
+                    <button onclick="checkCurrent()">检查封禁/信息</button>
+                    <button class="amber" onclick="refreshCurrent()">刷新当前Token</button>
                 </div>
             </div>
         </div>

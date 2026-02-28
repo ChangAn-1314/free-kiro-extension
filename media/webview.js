@@ -6,12 +6,8 @@ const vscode = acquireVsCodeApi();
 // ==================== i18n ====================
 const translations_zhCN = {
     currentAccount: '当前账号', noAccount: '未选择账号', accountList: '账号列表',
-    emptyTip: '暂无账号，点击「从会话导入」或展开下方「添加账号」',
-    importSession: '从会话导入', verifyAll: '全部验证', refreshAll: '刷新Token', export: '导出',
-    manualAdd: '手动添加', labelName: '标签名称', labelPlaceholder: '给账号取个名字',
-    accessToken: 'Access Token *', refreshToken: 'Refresh Token *',
-    clientId: 'Client ID', clientSecret: 'Client Secret', idcHint: 'IdC 登录填写',
-    authMethod: '登录方式', provider: 'Provider', add: '添加', importJson: '从 JSON 导入',
+    emptyTip: '暂无账号，点击「从服务器获取」',
+    verifyAll: '全部验证', refreshAll: '刷新Token', export: '导出',
     switchBtn: '切换', verifyBtn: '验证', refreshBtn: '刷新', deleteBtn: '删除',
     active: '正常', expired: '过期', banned: '封禁', unknown: '未知', current: '当前',
     lastChecked: '上次检查', authMethodIdC: 'IdC', authMethodSocial: 'Social',
@@ -22,7 +18,7 @@ const translations_zhCN = {
     verifyAllDone: '验证完成', refreshAllDone: '刷新完成', confirmDelete: '确定删除该账号？',
     // Activation
     activationStatus: '激活状态', notActivated: '未激活', activated: '已激活',
-    testMode: '测试模式', activationServer: '激活服务器', checking: '检测中...',
+    activationServer: '激活服务器', checking: '检测中...',
     connected: '已连接', disconnected: '未连接',
     buyCode: '购买激活码', useCode: '使用激活码', unbind: '解绑',
     enterCode: '输入激活码', activateBtn: '激活',
@@ -32,12 +28,8 @@ const translations_zhCN = {
 
 const translations_enUS = {
     currentAccount: 'Current Account', noAccount: 'No account selected', accountList: 'Accounts',
-    emptyTip: 'No accounts yet. Click "Import Session" or expand "Manual Add"',
-    importSession: 'Import Session', verifyAll: 'Verify All', refreshAll: 'Refresh All', export: 'Export',
-    manualAdd: 'Manual Add', labelName: 'Label', labelPlaceholder: 'Give it a name',
-    accessToken: 'Access Token *', refreshToken: 'Refresh Token *',
-    clientId: 'Client ID', clientSecret: 'Client Secret', idcHint: 'For IdC login',
-    authMethod: 'Auth Method', provider: 'Provider', add: 'Add', importJson: 'Import JSON',
+    emptyTip: 'No accounts yet. Click "Import From Server"',
+    verifyAll: 'Verify All', refreshAll: 'Refresh All', export: 'Export',
     switchBtn: 'Switch', verifyBtn: 'Verify', refreshBtn: 'Refresh', deleteBtn: 'Delete',
     active: 'Active', expired: 'Expired', banned: 'Banned', unknown: 'Unknown', current: 'Current',
     lastChecked: 'Last checked', authMethodIdC: 'IdC', authMethodSocial: 'Social',
@@ -48,7 +40,7 @@ const translations_enUS = {
     verifyAllDone: 'Verification complete', refreshAllDone: 'Refresh complete', confirmDelete: 'Delete this account?',
     // Activation
     activationStatus: 'Activation', notActivated: 'Not Activated', activated: 'Activated',
-    testMode: 'Test Mode', activationServer: 'Activation Server', checking: 'Checking...',
+    activationServer: 'Activation Server', checking: 'Checking...',
     connected: 'Connected', disconnected: 'Disconnected',
     buyCode: 'Buy Code', useCode: 'Use Code', unbind: 'Unbind',
     enterCode: 'Enter activation code', activateBtn: 'Activate',
@@ -69,7 +61,6 @@ function detectLanguage() {
 let accounts = [];
 let activeAccountId = null;
 let isActivated = false;
-let isTestMode = false;
 
 // ==================== VSCode Message Handler ====================
 window.addEventListener('message', (event) => {
@@ -77,7 +68,7 @@ window.addEventListener('message', (event) => {
     switch (message.command) {
         case 'accountsUpdate':
             accounts = message.accounts || [];
-            activeAccountId = message.activeId || null;
+            activeAccountId = (accounts[0]?.id) || message.activeId || null;
             renderCurrentAccount();
             renderAccountList();
             break;
@@ -89,10 +80,6 @@ window.addEventListener('message', (event) => {
             accounts.forEach(a => setCardLoading(a.id, false));
             if (message.success) showToast(t.switchSuccess, 'success');
             else showToast(message.error || t.switchFailed, 'error');
-            break;
-        case 'addResult':
-            if (message.success) { showToast(t.addSuccess, 'success'); clearAddForm(); }
-            else showToast(message.error || t.addFailed, 'error');
             break;
         case 'removeResult':
             if (message.success) showToast(t.deleteSuccess, 'success');
@@ -126,6 +113,17 @@ window.addEventListener('message', (event) => {
                 showToast(`${t.importSuccess}${count}${skip}`, 'success');
             } else showToast(message.error || t.importFailed, 'error');
             break;
+        case 'verifyCurrentStart':
+            showToast(t.verifying, 'warning');
+            break;
+        case 'verifyCurrentResult':
+            if (!message.success) showToast(message.error || t.switchFailed, 'error');
+            else showToast(t.verifyAllDone, 'success');
+            break;
+        case 'refreshCurrentResult':
+            if (message.success) showToast('Token refreshed', 'success');
+            else showToast(message.error || 'Refresh failed', 'error');
+            break;
         case 'exportDone':
             showToast(t.exportDone, 'success');
             break;
@@ -157,7 +155,6 @@ window.addEventListener('message', (event) => {
 
 function handleUpdateActivation(msg) {
     isActivated = msg.activated;
-    isTestMode = msg.testMode || false;
 
     const badge = document.getElementById('activationBadge');
     const info = document.getElementById('activationInfo');
@@ -166,10 +163,7 @@ function handleUpdateActivation(msg) {
     const lockedContent = document.getElementById('lockedContent');
 
     if (badge) {
-        if (isTestMode && !msg.activated) {
-            badge.className = 'activation-badge test';
-            badge.textContent = isZh ? '测试模式' : 'Test Mode';
-        } else if (isActivated) {
+        if (isActivated) {
             badge.className = 'activation-badge active';
             badge.textContent = isZh ? '已激活' : 'Activated';
         } else {
@@ -183,11 +177,11 @@ function handleUpdateActivation(msg) {
     }
 
     if (deactivateBtn) {
-        deactivateBtn.style.display = (isActivated && !isTestMode) ? '' : 'none';
+        deactivateBtn.style.display = isActivated ? '' : 'none';
     }
 
     // Gate: show/hide main content vs locked content
-    const canAccess = isActivated || isTestMode;
+    const canAccess = isActivated;
     if (mainContent) mainContent.classList.toggle('hidden', !canAccess);
     if (lockedContent) lockedContent.classList.toggle('hidden', canAccess);
 }
@@ -378,42 +372,9 @@ function removeAccount(id) {
         vscode.postMessage({ command: 'removeAccount', id });
     }
 }
-
-function addAccount() {
-    const accessToken = document.getElementById('addAccessToken')?.value?.trim();
-    const refreshTokenVal = document.getElementById('addRefreshToken')?.value?.trim();
-    if (!accessToken || !refreshTokenVal) {
-        showToast('Access Token 和 Refresh Token 必填', 'error');
-        return;
-    }
-
-    vscode.postMessage({
-        command: 'addAccount',
-        data: {
-            label: document.getElementById('addLabel')?.value?.trim() || '',
-            accessToken,
-            refreshToken: refreshTokenVal,
-            clientId: document.getElementById('addClientId')?.value?.trim() || undefined,
-            clientSecret: document.getElementById('addClientSecret')?.value?.trim() || undefined,
-            authMethod: document.getElementById('addAuthMethod')?.value || 'IdC',
-            provider: document.getElementById('addProvider')?.value || 'BuilderId'
-        }
-    });
-}
-
-function clearAddForm() {
-    ['addLabel', 'addAccessToken', 'addRefreshToken', 'addClientId', 'addClientSecret'].forEach(id => {
-        const el = document.getElementById(id);
-        if (el) el.value = '';
-    });
-}
-
-function importFromSession() { vscode.postMessage({ command: 'importFromSession' }); }
-function importFromServer() { vscode.postMessage({ command: 'importFromServer' }); }
-function importFromJson() { vscode.postMessage({ command: 'importFromJson' }); }
-function verifyAll() { vscode.postMessage({ command: 'verifyAll' }); }
-function refreshAll() { vscode.postMessage({ command: 'refreshAll' }); }
-function exportAccounts() { vscode.postMessage({ command: 'exportAccounts' }); }
+function replaceAccount() { vscode.postMessage({ command: 'replaceAccount' }); }
+function checkCurrent() { vscode.postMessage({ command: 'checkCurrent' }); }
+function refreshCurrent() { vscode.postMessage({ command: 'refreshCurrent' }); }
 
 // ==================== Section Toggle ====================
 
