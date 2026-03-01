@@ -255,6 +255,9 @@ export class KiroSwitcherWebviewProvider implements vscode.WebviewViewProvider {
     // ==================== HTML ====================
 
     private _getHtmlContent(webview: vscode.Webview): string {
+        const codiconsCssUri = webview.asWebviewUri(
+            vscode.Uri.joinPath(this._extensionUri, 'media', 'codicon.css')
+        );
         const scriptUri = webview.asWebviewUri(
             vscode.Uri.joinPath(this._extensionUri, 'media', 'webview.js')
         );
@@ -264,6 +267,7 @@ export class KiroSwitcherWebviewProvider implements vscode.WebviewViewProvider {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link href="${codiconsCssUri}" rel="stylesheet" />
     <title>Kiro Switcher</title>
     <style>
         :root {
@@ -324,6 +328,11 @@ export class KiroSwitcherWebviewProvider implements vscode.WebviewViewProvider {
         .current-account-label { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .current-account-email { font-size: 11px; color: var(--vscode-descriptionForeground); margin-top: 2px; }
         .current-account-empty { text-align: center; color: var(--vscode-descriptionForeground); font-size: 12px; padding: 8px; }
+        .quota-block { margin-top: 8px; }
+        .quota-label { font-size: 11px; color: var(--vscode-descriptionForeground); margin-bottom: 4px; }
+        .quota-bar { width: 100%; height: 8px; border-radius: 9999px; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.12); overflow: hidden; }
+        .quota-fill { height: 100%; background: linear-gradient(90deg, rgba(29,233,182,0.85), rgba(167,255,235,0.85)); transition: width 0.25s ease; }
+        .quota-meta { margin-top: 4px; font-size: 10px; color: var(--vscode-descriptionForeground); display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
         .account-list { display: flex; flex-direction: column; gap: 8px; max-height: 400px; overflow-y: auto; }
         .account-card { padding: 10px 12px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.06); border-radius: var(--fey-radius-sm); transition: background 0.15s, border-color 0.15s; }
         .account-card:hover { background: rgba(255,255,255,0.06); border-color: rgba(255,255,255,0.1); }
@@ -351,6 +360,7 @@ export class KiroSwitcherWebviewProvider implements vscode.WebviewViewProvider {
         .section-toggle { cursor: pointer; user-select: none; }
         .section-toggle:hover .section-title { color: var(--vscode-foreground); }
         .section-arrow { font-size: 10px; color: var(--vscode-descriptionForeground); transition: transform 0.2s; margin-right: 6px; }
+        .section-arrow.codicon { font-size: 12px; }
         .section-arrow.collapsed { transform: rotate(-90deg); }
         .section-body { max-height: 2000px; overflow: hidden; transition: max-height 0.3s ease-out, opacity 0.3s ease-out; opacity: 1; }
         .section-body.collapsed { max-height: 0; opacity: 0; }
@@ -399,6 +409,8 @@ export class KiroSwitcherWebviewProvider implements vscode.WebviewViewProvider {
         .setting-label { font-size: 12px; color: var(--vscode-descriptionForeground); }
         #lockedContent { padding: 20px 0; }
         #lockedContent .section { background: var(--fey-glass-bg); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border: 1px solid rgba(255,255,255,0.08); border-top-color: var(--fey-glass-border-top); }
+        .locked-icon { width: 52px; height: 52px; margin: 0 auto 10px; border-radius: 9999px; display: flex; align-items: center; justify-content: center; color: var(--vscode-descriptionForeground); border: 1px solid rgba(255,255,255,0.18); background: rgba(255,255,255,0.05); }
+        .locked-icon .codicon { font-size: 24px; }
         .section-header.clickable { cursor: pointer; user-select: none; }
         .section-content { padding-top: 8px; max-height: 2000px; overflow: hidden; transition: max-height 0.3s ease-out, opacity 0.3s ease-out, padding-top 0.3s ease-out; opacity: 1; }
         .section-content.collapsed { max-height: 0; opacity: 0; padding-top: 0; }
@@ -415,7 +427,7 @@ export class KiroSwitcherWebviewProvider implements vscode.WebviewViewProvider {
                 </div>
                 <div class="section-header-right">
                     <button class="refresh-btn small" onclick="event.stopPropagation();refreshActivation()">刷新</button>
-                    <span id="activationArrow" class="section-arrow collapsed">▼</span>
+                    <span id="activationArrow" class="section-arrow collapsed codicon codicon-chevron-down"></span>
                 </div>
             </div>
             <div id="activationSection" class="section-content collapsed">
@@ -458,7 +470,7 @@ export class KiroSwitcherWebviewProvider implements vscode.WebviewViewProvider {
         <!-- 锁定内容 -->
         <div id="lockedContent" class="hidden">
             <div class="section" style="text-align:center;padding:24px;">
-                <div style="font-size:40px;margin-bottom:10px;">🔒</div>
+                <div class="locked-icon" aria-hidden="true"><span class="codicon codicon-lock"></span></div>
                 <div style="font-size:16px;font-weight:600;color:var(--vscode-errorForeground);margin-bottom:6px;">功能已锁定</div>
                 <div style="font-size:12px;color:var(--vscode-descriptionForeground);">请先输入激活码解锁</div>
             </div>

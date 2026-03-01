@@ -4,6 +4,7 @@ export type AccountStatus = 'active' | 'expired' | 'banned' | 'unknown';
 
 export interface KiroAccount {
     id: string;
+    serverAccountId?: string;
     label: string;
     email?: string;
     accessToken: string;
@@ -16,6 +17,13 @@ export interface KiroAccount {
     status?: AccountStatus;
     lastChecked?: number;
     expiresAt?: string;
+    usageCurrent?: number;
+    usageLimit?: number;
+    usagePercent?: number;
+    usageRemaining?: number;
+    usageNextResetDate?: string;
+    subscriptionTitle?: string;
+    usageCheckedAt?: number;
     addedAt: number;
 }
 
@@ -64,6 +72,14 @@ export interface VerifyResult {
     error?: string;
     newAccessToken?: string;
     newRefreshToken?: string;
+    usage?: {
+        current: number;
+        limit: number;
+        percentUsed: number;
+        remaining: number;
+        nextResetDate?: string;
+        subscriptionTitle?: string;
+    };
 }
 
 /** Encrypted storage wrapper */

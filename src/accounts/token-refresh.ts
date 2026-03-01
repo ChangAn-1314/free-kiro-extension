@@ -1,6 +1,66 @@
 import * as https from 'https';
 import { TokenRefreshResult } from './types';
 import { KIRO_AUTH_ENDPOINT, DEFAULT_REGION, LOG_PREFIX } from '../config/constants';
+function pickString(...values: unknown[]): string | undefined {
+    for (const value of values) {
+        if (typeof value === 'string' && value.trim() !== '') {
+            return value.trim();
+        }
+    }
+    return undefined;
+}
+
+function pickNumber(...values: unknown[]): number | undefined {
+    for (const value of values) {
+        if (typeof value === 'number' && Number.isFinite(value)) {
+            return value;
+        }
+        if (typeof value === 'string' && value.trim() !== '') {
+            const parsed = Number(value);
+            if (Number.isFinite(parsed)) {
+                return parsed;
+            }
+        }
+    }
+    return undefined;
+}
+
+function normalizeRefreshResponse(raw: any): TokenRefreshResult {
+    const data = (raw && typeof raw.data === 'object') ? raw.data : undefined;
+
+    const accessToken = pickString(
+        raw?.accessToken,
+        raw?.access_token,
+        raw?.token,
+        data?.accessToken,
+        data?.access_token,
+        data?.token
+    );
+
+    if (!accessToken) {
+        return { success: false, error: '刷新响应缺少 accessToken' };
+    }
+
+    const refreshToken = pickString(
+        raw?.refreshToken,
+        raw?.refresh_token,
+        data?.refreshToken,
+        data?.refresh_token
+    );
+    const expiresIn = pickNumber(
+        raw?.expiresIn,
+        raw?.expires_in,
+        data?.expiresIn,
+        data?.expires_in
+    );
+
+    return {
+        success: true,
+        accessToken,
+        refreshToken,
+        expiresIn
+    };
+}
 
 /**
  * IdC/BuilderId Token 刷新 - 通过 AWS OIDC
@@ -89,13 +149,14 @@ function makeHttpsRequest(
                 try {
                     if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
                         const result = JSON.parse(data);
-                        console.log(`${LOG_PREFIX} Token refreshed, expires in ${result.expiresIn}s`);
-                        resolve({
-                            success: true,
-                            accessToken: result.accessToken,
-                            refreshToken: result.refreshToken,
-                            expiresIn: result.expiresIn
-                        });
+                        const normalized = normalizeRefreshResponse(result);
+                        if (normalized.success) {
+                            const expiresMsg = normalized.expiresIn !== undefined ? `${normalized.expiresIn}s` : 'unknown';
+                            console.log(`${LOG_PREFIX} Token refreshed, expires in ${expiresMsg}`);
+                        } else {
+                            console.error(`${LOG_PREFIX} Refresh failed: ${normalized.error}`);
+                        }
+                        resolve(normalized);
                     } else {
                         console.error(`${LOG_PREFIX} Refresh failed: HTTP ${res.statusCode}`);
                         resolve({ success: false, error: `HTTP ${res.statusCode}: ${data}` });

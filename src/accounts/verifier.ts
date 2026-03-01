@@ -8,6 +8,60 @@ import { refreshTokenByMethod } from './token-refresh';
 let cborEncode: ((value: any) => Uint8Array) | null = null;
 let cborDecode: ((buffer: Uint8Array) => any) | null = null;
 
+function toNumber(value: unknown, fallback: number = 0): number {
+    return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function parseUsageSummary(payload: any): VerifyResult['usage'] | undefined {
+    if (!payload || typeof payload !== 'object') return undefined;
+    const list = Array.isArray(payload?.usageBreakdownList) ? payload.usageBreakdownList : [];
+    const credit = list.find((item: any) => item?.resourceType === 'CREDIT' || item?.displayName === 'Credits');
+    if (!credit) return undefined;
+
+    const baseCurrent = toNumber(credit?.currentUsage);
+    const baseLimit = toNumber(credit?.usageLimit);
+    const freeTrialCurrent = credit?.freeTrialInfo?.freeTrialStatus === 'ACTIVE'
+        ? toNumber(credit?.freeTrialInfo?.currentUsage)
+        : 0;
+    const freeTrialLimit = credit?.freeTrialInfo?.freeTrialStatus === 'ACTIVE'
+        ? toNumber(credit?.freeTrialInfo?.usageLimit)
+        : 0;
+    const bonuses = Array.isArray(credit?.bonuses) ? credit.bonuses : [];
+    const activeBonuses = bonuses.filter((item: any) => item && item.status === 'ACTIVE');
+    const bonusCurrent = activeBonuses.reduce((sum: number, item: any) => sum + toNumber(item?.currentUsage), 0);
+    const bonusLimit = activeBonuses.reduce((sum: number, item: any) => sum + toNumber(item?.usageLimit), 0);
+
+    const current = baseCurrent + freeTrialCurrent + bonusCurrent;
+    const limit = baseLimit + freeTrialLimit + bonusLimit;
+    const remaining = Math.max(limit - current, 0);
+    const percentUsed = limit > 0 ? Math.min(Math.max(current / limit, 0), 1) : 0;
+
+    return {
+        current,
+        limit,
+        percentUsed,
+        remaining,
+        nextResetDate: typeof payload?.nextDateReset === 'string' ? payload.nextDateReset : undefined,
+        subscriptionTitle: typeof payload?.subscriptionInfo?.subscriptionTitle === 'string'
+            ? payload.subscriptionInfo.subscriptionTitle
+            : undefined
+    };
+}
+
+async function fetchUsageSummary(accessToken: string, idp: string): Promise<VerifyResult['usage'] | undefined> {
+    try {
+        const usagePayload = await callKiroApi(
+            'GetUserUsageAndLimits',
+            { isEmailRequired: true, origin: 'KIRO_IDE' },
+            accessToken,
+            idp
+        );
+        return parseUsageSummary(usagePayload);
+    } catch {
+        return undefined;
+    }
+}
+
 async function ensureCbor(): Promise<boolean> {
     if (cborEncode && cborDecode) return true;
     try {
@@ -40,12 +94,16 @@ export async function verifyAccount(account: KiroAccount): Promise<VerifyResult>
 
     // 第一次尝试：使用当前 accessToken
     try {
-        const result = await callKiroApi('GetUserInfo', { origin: 'KIRO_IDE' }, account.accessToken, idp);
+        const [result, usage] = await Promise.all([
+            callKiroApi('GetUserInfo', { origin: 'KIRO_IDE' }, account.accessToken, idp),
+            fetchUsageSummary(account.accessToken, idp)
+        ]);
         return {
             success: true,
             status: 'active',
             email: result.email,
-            userId: result.userId
+            userId: result.userId,
+            usage
         };
     } catch (error) {
         const errorMsg = error instanceof Error ? error.message : '';
@@ -73,14 +131,18 @@ export async function verifyAccount(account: KiroAccount): Promise<VerifyResult>
                 if (refreshResult.success && refreshResult.accessToken) {
                     // 用新 token 重试
                     try {
-                        const result = await callKiroApi('GetUserInfo', { origin: 'KIRO_IDE' }, refreshResult.accessToken, idp);
+                        const [result, usage] = await Promise.all([
+                            callKiroApi('GetUserInfo', { origin: 'KIRO_IDE' }, refreshResult.accessToken, idp),
+                            fetchUsageSummary(refreshResult.accessToken, idp)
+                        ]);
                         return {
                             success: true,
                             status: 'active',
                             email: result.email,
                             userId: result.userId,
                             newAccessToken: refreshResult.accessToken,
-                            newRefreshToken: refreshResult.refreshToken
+                            newRefreshToken: refreshResult.refreshToken,
+                            usage
                         };
                     } catch (retryError) {
                         const retryMsg = retryError instanceof Error ? retryError.message : '';

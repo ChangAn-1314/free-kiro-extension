@@ -168,6 +168,47 @@ describe('token-refresh', () => {
             expect(result.success).toBe(false);
             expect(result.error).toContain('解析响应失败');
         });
+
+        it('兼容 snake_case 响应字段', async () => {
+            mockSuccessResponse({
+                access_token: 'snake-at',
+                refresh_token: 'snake-rt',
+                expires_in: 1800
+            });
+
+            const result = await refreshIdCToken('rt', 'cid', 'cs');
+
+            expect(result.success).toBe(true);
+            expect(result.accessToken).toBe('snake-at');
+            expect(result.refreshToken).toBe('snake-rt');
+            expect(result.expiresIn).toBe(1800);
+        });
+
+        it('兼容 data 包裹的响应字段', async () => {
+            mockSuccessResponse({
+                data: {
+                    accessToken: 'nested-at',
+                    refreshToken: 'nested-rt',
+                    expiresIn: 900
+                }
+            });
+
+            const result = await refreshIdCToken('rt', 'cid', 'cs');
+
+            expect(result.success).toBe(true);
+            expect(result.accessToken).toBe('nested-at');
+            expect(result.refreshToken).toBe('nested-rt');
+            expect(result.expiresIn).toBe(900);
+        });
+
+        it('HTTP 200 但缺少 access token 时返回失败', async () => {
+            mockSuccessResponse({ refreshToken: 'rt-only' });
+
+            const result = await refreshIdCToken('rt', 'cid', 'cs');
+
+            expect(result.success).toBe(false);
+            expect(result.error).toContain('accessToken');
+        });
     });
 
     // ==================== refreshSocialToken ====================

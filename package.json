@@ -24,6 +24,10 @@
       {
         "command": "kiro-switcher.openPanel",
         "title": "Kiro Switcher: 打开面板"
+      },
+      {
+        "command": "kiro-switcher.quickSwitch",
+        "title": "Kiro Switcher: 快捷换号"
       }
     ],
     "viewsContainers": {

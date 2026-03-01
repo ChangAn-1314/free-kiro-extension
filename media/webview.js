@@ -23,7 +23,10 @@ const translations_zhCN = {
     buyCode: '购买激活码', useCode: '使用激活码', unbind: '解绑',
     enterCode: '输入激活码', activateBtn: '激活',
     locked: '功能已锁定', lockedHint: '请先输入激活码解锁',
-    notActivatedMsg: '请先激活插件', refresh: '刷新'
+    notActivatedMsg: '请先激活插件', refresh: '刷新',
+    quotaRemaining: '剩余额度',
+    quotaReset: '重置',
+    quotaPlan: '订阅'
 };
 
 const translations_enUS = {
@@ -45,7 +48,10 @@ const translations_enUS = {
     buyCode: 'Buy Code', useCode: 'Use Code', unbind: 'Unbind',
     enterCode: 'Enter activation code', activateBtn: 'Activate',
     locked: 'Locked', lockedHint: 'Please activate to unlock',
-    notActivatedMsg: 'Please activate the plugin first', refresh: 'Refresh'
+    notActivatedMsg: 'Please activate the plugin first', refresh: 'Refresh',
+    quotaRemaining: 'Remaining Quota',
+    quotaReset: 'Reset',
+    quotaPlan: 'Plan'
 };
 
 let isZh = true;
@@ -284,14 +290,40 @@ function renderCurrentAccount() {
     }
 
     const statusBadge = getStatusBadgeHtml(active.status);
+    const usageHtml = getUsageProgressHtml(active);
     el.innerHTML = `
         <div class="current-account">
             <div class="current-account-info">
                 <div class="current-account-label">${escapeHtml(active.label)}</div>
                 <div class="current-account-email">${escapeHtml(active.email || active.provider || '')}</div>
+                ${usageHtml}
             </div>
             <span class="badge current">${t.current}</span>
             ${statusBadge}
+        </div>
+    `;
+}
+
+function getUsageProgressHtml(account) {
+    const current = Number.isFinite(account?.usageCurrent) ? Number(account.usageCurrent) : null;
+    const limit = Number.isFinite(account?.usageLimit) ? Number(account.usageLimit) : null;
+    if (current === null || limit === null || limit <= 0) return '';
+    const remaining = Number.isFinite(account?.usageRemaining) ? Number(account.usageRemaining) : Math.max(limit - current, 0);
+    const usedRatio = Number.isFinite(account?.usagePercent) ? Number(account.usagePercent) : (limit > 0 ? current / limit : 0);
+    const remainingRatio = Math.min(Math.max(1 - usedRatio, 0), 1);
+    const remainingPercent = Math.round(remainingRatio * 100);
+    const resetText = account?.usageNextResetDate ? formatDateOnly(account.usageNextResetDate) : '-';
+    const planText = account?.subscriptionTitle ? escapeHtml(String(account.subscriptionTitle)) : '-';
+    return `
+        <div class="quota-block">
+            <div class="quota-label">${t.quotaRemaining}: ${formatCount(remaining)} / ${formatCount(limit)} (${remainingPercent}%)</div>
+            <div class="quota-bar">
+                <div class="quota-fill" style="width:${remainingPercent}%;"></div>
+            </div>
+            <div class="quota-meta">
+                <span>${t.quotaReset}: ${escapeHtml(resetText)}</span>
+                <span>${t.quotaPlan}: ${planText}</span>
+            </div>
         </div>
     `;
 }
@@ -422,6 +454,18 @@ function formatTime(timestamp) {
     const d = new Date(timestamp);
     const pad = n => String(n).padStart(2, '0');
     return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function formatDateOnly(raw) {
+    const d = new Date(raw);
+    if (Number.isNaN(d.getTime())) return String(raw);
+    const pad = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function formatCount(v) {
+    if (!Number.isFinite(v)) return '-';
+    return new Intl.NumberFormat().format(Math.max(Math.round(v), 0));
 }
 
 // ==================== Init ====================

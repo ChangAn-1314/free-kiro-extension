@@ -41,7 +41,7 @@ export function validateCredentials(account: KiroAccount): { valid: boolean; err
  */
 export function switchToAccount(
     account: KiroAccount,
-    overrides?: { accessToken?: string; refreshToken?: string }
+    overrides?: { accessToken?: string; refreshToken?: string; expiresAt?: string }
 ): { success: boolean; error?: string } {
     // 1. 凭证验证 (与 Kiro-auto-register AccountCard.handleSwitch 一致)
     const validation = validateCredentials(account);
@@ -51,6 +51,7 @@ export function switchToAccount(
 
     const accessToken = overrides?.accessToken || account.accessToken;
     const refreshToken = overrides?.refreshToken || account.refreshToken;
+    const expiresAt = overrides?.expiresAt || account.expiresAt || new Date(Date.now() + 3600 * 1000).toISOString();
 
     try {
         ensureCacheDir();
@@ -62,7 +63,7 @@ export function switchToAccount(
         const tokenData: KiroTokenFile = {
             accessToken,
             refreshToken,
-            expiresAt: new Date(Date.now() + 3600 * 1000).toISOString(),
+            expiresAt,
             clientIdHash,
             authMethod: account.authMethod,
             provider: account.provider,

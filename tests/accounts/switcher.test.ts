@@ -141,6 +141,16 @@ describe('switcher', () => {
             expect(tokenData.accessToken).toBe(account.accessToken);
         });
 
+        it('支持通过 overrides 覆盖 expiresAt', () => {
+            const account = makeIdCAccount();
+            const forcedExpiresAt = new Date(Date.now() - 60 * 1000).toISOString();
+
+            switchToAccount(account, { expiresAt: forcedExpiresAt });
+
+            const tokenData = JSON.parse(mockFs.writeFileSync.mock.calls[0][1] as string);
+            expect(tokenData.expiresAt).toBe(forcedExpiresAt);
+        });
+
         it('凭证不完整时拒绝切换', () => {
             const account = makeIncompleteAccount();
             const result = switchToAccount(account);
