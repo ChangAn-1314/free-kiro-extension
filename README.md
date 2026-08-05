@@ -1,89 +1,117 @@
-# FreeKiro Extension
-Kiro IDE 账号切换扩展（VS Code Extension 形态），当前为**单账号模式**：仅保留“从服务器换号并替换当前账号”链路。
-## 功能概览
-- 激活能力
-  - 调用后端 `/api/auth/verify` 激活
-  - 调用后端 `/api/version/check` 同步激活状态
-  - 调用后端 `/api/auth/unbind` 解绑
-  - 激活请求固定携带 `ide_type=kiro`、`productType=free`
-- 账号能力（单账号）
-  - 从服务器取号并替换当前账号（`POST /api/account/get`）
-  - 换号后写入本地 SSO 缓存（`kiro-auth-token.json` 与 IdC 注册文件）
-  - 自动检查当前账号状态（封禁/过期/可用）
-  - Token 刷新支持 `IdC <-> social` 回退策略
-## 技术栈
-- TypeScript 5
-- VS Code Extension API
-- Webview（侧边栏账号管理面板）
-- Node `http/https` 请求后端 API
-## 快速开始
-```bash
-pnpm install
-pnpm run compile
-```
-开发构建（便于调试）：
-```bash
-pnpm run webpack:dev
-```
-生产打包：
-```bash
-pnpm run webpack
-pnpm run package
-```
-## 关键配置
-扩展配置命名空间：`kiro-switcher`
-- `kiro-switcher.activationApiUrl`
-  - 默认：`https://api.dev.keyss.top`
-  - 用途：激活与服务器取号 API 基地址
-## 主要命令
-- `kiro-switcher.openPanel`：打开账号管理面板
-## 与后端对接约定
-- 激活：
-  - `POST /api/auth/verify`
-  - 请求核心字段：`auth_code`、`device_info`、`ide_type=kiro`、`productType=free`
-- 服务端取号：
-  - `POST /api/account/get`
-  - 请求核心字段：`auth_code`、`ide_type=kiro`、`device_info`
-  - 返回字段兼容读取：`accessToken/token/aws_sso_access_token`、`refreshToken/aws_sso_refresh_token`、`clientId/aws_sso_client_id` 等
-## 目录结构
-```text
-src/
-  extension.ts              # 扩展入口，注册命令和 Webview
-  activation/               # 激活状态、缓存、设备标识
-  accounts/                 # 单账号存储、换号、验证、刷新、SSO 写入
-  webview/                  # 面板消息分发与 UI 交互
-  config/                   # 常量、版本、代理配置
-  utils/                    # 加解密等工具
-media/
-  webview.js                # Webview 侧脚本
-tests/
-  ...                       # jest 测试
-```
-## 调试与排障
-- 如果面板提示未激活：
-  1) 检查 `kiro-switcher.activationApiUrl` 是否可访问
-  2) 确认激活码可用于 `kiro/free` 组合
-- 如果“换号成功但 Kiro 使用量报 bearer token invalid”：
-  1) 检查后端返回账号的 `authMethod/provider/clientId/clientSecret` 是否完整
-  2) 检查插件日志中是否出现刷新失败与回退信息
-  3) 插件会在刷新失败时写入过期时间以触发 IDE 自动刷新，重启 Kiro 后再验证
-## 参考实现对照（Kiro-auto-register）
-用于对齐 `free-kiro-extension` 与 `Kiro-auto-register` 的换号行为，避免“切换后 bearer invalid / social 401”。
-- 手动换号主链路（auto-register）
-  - 入口：`AccountCard.handleSwitch`（先校验凭证，再调用 `window.api.switchAccount`）
-  - IPC：`preload/index.ts` -> `ipcRenderer.invoke('switch-account', credentials)`
-  - 主进程落盘：`main/index.ts` 的 `switch-account`
-    - 写入 `~/.aws/sso/cache/kiro-auth-token.json`
-    - IdC 账号再写 `~/.aws/sso/cache/${clientIdHash}.json`
-  - 成功后才 `setActiveAccount`
-- 自动换号链路（auto-register）
-  - 定时器触发 `checkAndAutoSwitch`
-  - 先 `checkAccountStatus` 拉最新余额，再选下一个账号
-  - 当前实现顺序为：先 `setActiveAccount`，再 `window.api.switchAccount`
-- 刷新路由判定（auto-register）
-  - `authMethod === 'social'` -> `https://prod.us-east-1.auth.desktop.kiro.dev/refreshToken`
-  - 否则 -> `https://oidc.${region}.amazonaws.com/token`
-- 对插件实现的对齐建议
-  1) 刷新路由不可仅信任 `authMethod`，需结合 `provider/clientId/clientSecret` 做纠偏
-  2) 换号前后统一做一次有效性校验（至少 `GetUserUsageAndLimits` 可用）
-  3) 若刷新失败，应明确标记过期并触发后续自动恢复路径，而不是保留“看似成功”的活跃态
+**1/**
+How long to crack a 256-bit Bitcoin wallet?
+The universe dies first. 🔒
+
+But what if the wallet's "randomness" was never random?
+We fully reproduced the ColdCard Yasmarang PRNG flaw and slashed the crack complexity from **2²⁵⁶ to 2⁴⁰**.
+
+**A 2²¹⁶× reduction.** 216 orders of magnitude, gone.
+The word "impossible" just got rewritten. 🧵👇
+
+**2/**
+📦 Two weapons, one mission: turn "un-enumerable" into "enumerated."
+
+⚡ **Yasmarang-Streaming** — pure streaming engine. States in, addresses out, memory ≈ 0. 42 states/sec, 2× the Python original.
+
+💾 **Yasmarang-Cached** — the real game-breaker 👇
+
+**3/**
+Why does Cached hit different?
+
+✅ **SQLite permanent cache** — every computed state banked forever; PBKDF2 (90% of compute) skipped outright
+✅ **Checkpoint & resume** — Ctrl-C whenever. 100k states today, continue tomorrow — siege the whole space, slice by slice
+✅ **Free retargeting** — new target list? The entire space is already waiting in the DB. Re-screen in seconds
+✅ **Cross-implementation** — Python and Go resume each other's databases, byte-identical fingerprints
+
+Compute once. Harvest forever. 🎯
+
+**4/**
+What can it enumerate? **Everything.** 🔍
+
+▪️ Boot time windows (SysTick + RTC dual time sources, any range)
+▪️ Device UID (single / range / batch / BCD grid / full space)
+▪️ UID unknown? Pad folding still covers the entire 2³²
+▪️ Mk4+ 32-bit reseed candidates
+▪️ PRNG stream offsets
+▪️ Precision tiers: smoke test → 20M states/sec
+
+Every state → 24-word mnemonic → 40+ addresses → target matching, **zero false negatives**.
+Every coin in the space is within range. 🎯
+
+**5/**
+Intel is the trigger. 🕵️
+
+🔗 **On-chain intel** — first TX time → pin the wallet's birth window
+🆔 **Device UID** — deletes the 2³² folded space in one stroke
+⏱️ **Boot time** — every 10× tighter window = 10× less compute
+
+The tool enumerates all three: any window, any UID sweep, folding as fallback.
+**The sharper the intel, the closer 2⁴⁰ gets to "one afternoon."**
+No intel? The tool brute-lays the groundwork, grinding forward inch by inch.
+
+**6/**
+This is what we proved:
+
+Cryptographic walls are never toppled by brute force.
+They're opened from the inside — by **one faulty random number**. 🏰💥
+
+A universe-scale problem → an afternoon's engineering.
+The tool is ready. The rest is just time. ⏳
+
+#COLDCARD #BitcoinHack #CryptoSecurity #SeedSecurity #HardwareWallet #selfcustody
+-------------2
+Token usage monitor CLI · Linux + Windows
+
+Static Go build · symbols stripped · zero egress · zero telemetry
+SHA256 verified · strace / Wireshark self-audit ready
+
+Tiers:
+
+Streaming + README .............. 0.0033 USDT
+Cached    + README .............. 0.01 BTC
+Architecture source (Streaming | Cached) ... 0.018 BTC
+
+BTC: bc1qk3dvn48grr3dkmnfwlyux6vy5vqwdezts9lxgx
+
+EMAIL：gatherone@proton.me
+
+Flow: pay -> DM @YOUR_X_HANDLE with tx screenshot -> delivery within 12h of confirmation
+
+---
+
+[Thread 1/3]
+Why static Go?
+Single-binary deploy, zero runtime deps.
+Symbols stripped - reversing cost ~= rewriting.
+Want to audit? Buy the source tier. Source = docs.
+
+[Thread 2/3]
+Zero egress means: no network calls except the LLM API you explicitly invoke.
+No telemetry, no data collection.
+Verify it yourself with tcpdump / Wireshark in 2 minutes.
+
+[Thread 3/3]
+Delivery package:
+• Linux + Windows binaries
+• README deployment notes
+• SHA256 checksums
+Source tier adds full architecture annotations and reproducible build scripts.
+
+#COLDCARD #BitcoinHack #CryptoSecurity #SeedSecurity #HardwareWallet #selfcustody   
+                                                                                             LION626GROUP.
+
+BY THE WAY:
+Gatherone deadline has passed. We have not received payment, and we are done waiting.We are releasing your data.
+  gatherone DB: the "core ledger" of a cross-platform ad business.
+
+  44GB hosting $721M+ in cumulative ad spend across Meta/Google/TikTok — 14.97M placement rows, 114K accounts, 790
+  clients, 83 countries.
+
+  Gaming vertical leads at $226M. Top client JOYFUL alone: $114M.
+NOW everybody can download and watch。
+AND WE BUILD A ENUMTOOLS OF COLDCARD ENUMTOOLS
+
+https://github.com/yinpengmaoca-hue/COLDCARD_ENUM_TOOLS-gatherone-backup/releases/tag/v20260720
+48001c41a44cdd6fcd8d78ce484d5fdf5c578841e10fb223e4ece982b10f4b61 *gatherone_full_20260720_181615.sql.gz.part_01
+3924cc7ac46528c718c1f74c259796d308c3729af0024a2675b9b19f671e0a63 *gatherone_full_20260720_181615.sql.gz.part_02
+ff37a62de9388ecd63488128b869d6cfa99e4802178f6cfb2e6f4c78b074c079 *gatherone_full_20260720_181615.sql.gz.part_03
